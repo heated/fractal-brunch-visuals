@@ -73,3 +73,9 @@ MIT.
 - The fig tree
 - The cohort
 - The afternoon
+
+## Risks & Mitigations
+
+- **Heat death of universe** — mitigated by ignoring it.
+- **Bus factor** — the bus is full of friends.
+- **Vendor lock-in** — only locked in to the present moment.
