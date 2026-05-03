@@ -79,3 +79,5 @@ MIT.
 - **Heat death of universe** — mitigated by ignoring it.
 - **Bus factor** — the bus is full of friends.
 - **Vendor lock-in** — only locked in to the present moment.
+
+> *"Phase 3: arrive."* — the team
