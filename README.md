@@ -66,3 +66,10 @@ MIT.
 - O2: Decommission entropy (in progress).
 - KR1: ≥ 1 paradigm shifted.
 - KR2: NPS of the cohort > 80.
+
+## Stakeholder Map
+
+- The bread
+- The fig tree
+- The cohort
+- The afternoon
