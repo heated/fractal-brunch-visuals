@@ -1,0 +1,2281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="3600">
+<title>Homage to Abundance</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #1d1612; cursor: none;
+    font-family: ui-serif, Iowan Old Style, Georgia, serif;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #title {
+    position: fixed; top: 32px; left: 40px;
+    color: rgba(255,235,205,0.55);
+    font-size: 15px; letter-spacing: 0.1em;
+    text-transform: uppercase; pointer-events: none;
+    transition: opacity 2.5s ease;
+  }
+  #title.faded { opacity: 0; }
+  #scene-name {
+    position: fixed; bottom: 32px; left: 40px;
+    color: rgba(255,235,205,0.45);
+    font-size: 13px; letter-spacing: 0.08em;
+    pointer-events: none; transition: opacity 1.5s ease;
+    font-style: italic;
+  }
+  #scene-name.faded { opacity: 0; }
+  #fs {
+    position: fixed; top: 24px; right: 24px;
+    background: rgba(255,235,205,0.08);
+    color: rgba(255,235,205,0.6);
+    padding: 10px 18px; border: 1px solid rgba(255,235,205,0.15);
+    border-radius: 999px; cursor: pointer;
+    font: 12px/1 ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: 0.05em; backdrop-filter: blur(8px);
+  }
+  #fs:hover, #audio:hover { background: rgba(255,235,205,0.15); color: #fff2dc; }
+  #audio {
+    position: fixed; top: 24px; right: 160px;
+    background: rgba(255,235,205,0.08);
+    color: rgba(255,235,205,0.6);
+    padding: 10px 18px; border: 1px solid rgba(255,235,205,0.15);
+    border-radius: 999px; cursor: pointer;
+    font: 12px/1 ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: 0.05em; backdrop-filter: blur(8px);
+  }
+  #audio.on { background: rgba(180, 220, 180, 0.18); color: #d8f0d0; }
+  body.full #fs, body.full #audio, body.full #title, body.full #scene-name { display: none; }
+  body.idle #title, body.idle #scene-name { opacity: 0.15; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title">Fractal Brunch · Homage to Abundance</div>
+<div id="scene-name"></div>
+<button id="audio">♪ Listen for music</button>
+<button id="fs">⛶ Fullscreen</button>
+
+<script>
+'use strict';
+
+// ============================================================
+// Setup
+// ============================================================
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * DPR;
+  canvas.height = H * DPR;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (currentScene && currentScene.onResize) currentScene.onResize();
+}
+window.addEventListener('resize', resize);
+
+// Fullscreen handling
+const fsBtn = document.getElementById('fs');
+fsBtn.addEventListener('click', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+  else document.exitFullscreen();
+});
+document.addEventListener('fullscreenchange', () => {
+  document.body.classList.toggle('full', !!document.fullscreenElement);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'f' || e.key === 'F') fsBtn.click();
+  if (e.key === 'ArrowRight' || e.key === ' ') nextScene();
+  if (e.key === 'ArrowLeft') prevScene();
+});
+
+// ============================================================
+// Math helpers
+// ============================================================
+const TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const smooth = t => t * t * (3 - 2 * t);
+
+// Cheap-but-pretty noise: layered trig. Not "real" simplex but visually fine.
+function noise2(x, y, t = 0) {
+  const a = Math.sin(x * 1.0 + t * 0.31) * Math.cos(y * 0.83 - t * 0.27);
+  const b = Math.sin((x + y) * 0.74 + t * 0.19) * Math.cos((x - y) * 0.61);
+  const c = Math.sin(x * 1.7 - y * 1.3 + t * 0.43);
+  return (a * 0.5 + b * 0.3 + c * 0.2);
+}
+
+// Hash + value noise for a smoother field
+function hash2(x, y) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177;
+  h = h ^ (h >>> 16);
+  return ((h >>> 0) / 4294967295);
+}
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = smooth(xf), v = smooth(yf);
+  const a = hash2(xi, yi);
+  const b = hash2(xi + 1, yi);
+  const c = hash2(xi, yi + 1);
+  const d = hash2(xi + 1, yi + 1);
+  return lerp(lerp(a, b, u), lerp(c, d, u), v);
+}
+function fbm(x, y, octaves = 4) {
+  let total = 0, amp = 1, freq = 1, max = 0;
+  for (let i = 0; i < octaves; i++) {
+    total += vnoise(x * freq, y * freq) * amp;
+    max += amp;
+    amp *= 0.5;
+    freq *= 2;
+  }
+  return total / max;
+}
+
+// ============================================================
+// Palette — "Homage to Abundance"
+// Warm garden brunch: cream, peach, terracotta, sage, plum, gold
+// ============================================================
+const PALETTES = {
+  garden: [
+    [38, 85, 82],   // bright cream-gold
+    [18, 80, 72],   // peach
+    [12, 75, 65],   // terracotta
+    [350, 60, 78],  // soft pink
+    [85, 50, 65],   // sage
+    [45, 90, 82],   // butter
+    [320, 55, 72],  // mauve
+  ],
+  ember: [
+    [25, 95, 68],   // orange
+    [10, 90, 65],   // red-orange
+    [40, 95, 75],   // gold
+    [355, 75, 68],  // crimson rose
+    [50, 95, 80],   // honey
+  ],
+  meadow: [
+    [80, 65, 62],   // green
+    [55, 70, 70],   // chartreuse
+    [40, 80, 78],   // butter
+    [180, 55, 68],  // sky-sage
+    [330, 55, 75],  // soft pink
+  ],
+  dusk: [
+    [280, 55, 70],  // lavender
+    [320, 60, 72],  // mauve
+    [25, 70, 72],   // peach
+    [220, 55, 65],  // dusk blue
+    [350, 70, 72],  // rose
+  ],
+};
+
+function hsl(h, s, l, a = 1) {
+  return `hsla(${h}, ${s}%, ${l}%, ${a})`;
+}
+function paletteColor(palette, t, alpha = 1) {
+  const p = palette[Math.floor(t * palette.length) % palette.length];
+  return hsl(p[0], p[1], p[2], alpha);
+}
+
+// ============================================================
+// Scene base + utilities
+// ============================================================
+let currentScene = null;
+let sceneIndex = 0;
+let sceneStart = 0;
+
+function setBg(color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function fadeBg(color, alpha) {
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1;
+}
+
+// ============================================================
+// SCENE 1: Flow Field Bloom
+// Soft particles drifting through a slowly evolving field.
+// ============================================================
+const FlowField = {
+  name: 'Flow Field · the breeze',
+  bg: '#1a1108',
+  particles: [],
+  init() {
+    this.particles = [];
+    const n = Math.floor((W * H) / 1100);
+    for (let i = 0; i < n; i++) {
+      this.particles.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        vx: 0, vy: 0,
+        life: Math.random() * 200 + 100,
+        age: Math.random() * 300,
+        hue: 30 + Math.random() * 30,
+        sat: 50 + Math.random() * 40,
+        light: 55 + Math.random() * 25,
+      });
+    }
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    fadeBg('rgba(26, 17, 8, 0.04)', 1);
+    const flowT = t * 0.00015;
+    const palette = PALETTES.garden;
+
+    ctx.lineCap = 'round';
+    for (const p of this.particles) {
+      const nx = p.x * 0.0018;
+      const ny = p.y * 0.0018;
+      const angle = noise2(nx, ny, flowT) * TAU * 1.3;
+      const speed = 0.6 + 0.6 * Math.sin(flowT + p.x * 0.001);
+
+      const audioBoost = 1 + audio.bass * 1.6 + audio.beatEnv * 0.8;
+      p.vx = lerp(p.vx, Math.cos(angle) * speed * audioBoost, 0.08);
+      p.vy = lerp(p.vy, Math.sin(angle) * speed * audioBoost, 0.08);
+
+      const px = p.x, py = p.y;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.age++;
+
+      // Gentle wrap
+      if (p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10 || p.age > p.life) {
+        p.x = Math.random() * W;
+        p.y = Math.random() * H;
+        p.age = 0;
+      }
+
+      const col = palette[(Math.floor(p.x * 0.01 + p.y * 0.008 + flowT * 3) % palette.length + palette.length) % palette.length];
+      ctx.strokeStyle = hsl(col[0] + Math.sin(flowT + p.hue) * 8, col[1], col[2], 0.85);
+      ctx.lineWidth = 1.6 + Math.sin(p.age * 0.05) * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    }
+  },
+};
+
+// ============================================================
+// SCENE 2: Breathing Mandala
+// Slowly rotating layered mandala with breath cycle.
+// ============================================================
+const Mandala = {
+  name: 'Mandala · the breath',
+  bg: '#180f12',
+  init() { setBg(this.bg); },
+  draw(t) {
+    fadeBg('rgba(24, 15, 18, 0.06)', 1);
+    const cx = W / 2, cy = H / 2;
+    const palette = PALETTES.garden;
+
+    // Breath: 8s cycle, audio nudges it on beats
+    const breath = 0.5 + 0.5 * Math.sin(t * 0.0008) + audio.beatEnv * 0.25;
+    const breathSlow = 0.5 + 0.5 * Math.sin(t * 0.00025) + audio.bass * 0.3;
+
+    const baseRadius = Math.min(W, H) * (0.18 + 0.12 * breath);
+    const rings = 7;
+    const symmetry = 12;
+
+    for (let r = 0; r < rings; r++) {
+      const ringT = r / (rings - 1);
+      const radius = baseRadius * (0.4 + ringT * (1.2 + breathSlow * 0.4));
+      const rot = t * 0.00007 * (r % 2 === 0 ? 1 : -1) * (1 + r * 0.15);
+      const petalCount = symmetry + r * 2;
+      const petalSize = baseRadius * 0.13 * (1 - ringT * 0.4);
+
+      for (let i = 0; i < petalCount; i++) {
+        const a = (i / petalCount) * TAU + rot;
+        const x = cx + Math.cos(a) * radius;
+        const y = cy + Math.sin(a) * radius;
+        const phase = (i / petalCount + ringT + t * 0.00012) % 1;
+        const pal = palette[(r + i) % palette.length];
+        const alpha = 0.22 + 0.30 * (0.5 + 0.5 * Math.sin(phase * TAU * 3 + t * 0.001));
+
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, petalSize);
+        grad.addColorStop(0, hsl(pal[0], pal[1], pal[2] + 15, alpha * 2.2));
+        grad.addColorStop(0.6, hsl(pal[0], pal[1], pal[2], alpha));
+        grad.addColorStop(1, hsl(pal[0], pal[1], pal[2], 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, petalSize, 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    // Center pulse
+    const centerR = baseRadius * 0.25 * (0.7 + breath * 0.3);
+    const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, centerR);
+    cg.addColorStop(0, 'rgba(255, 230, 190, 0.25)');
+    cg.addColorStop(0.7, 'rgba(255, 200, 150, 0.06)');
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, centerR, 0, TAU);
+    ctx.fill();
+  },
+};
+
+// ============================================================
+// SCENE 3: Bokeh Garden
+// Floating soft orbs of light. Like sun through leaves.
+// ============================================================
+const Bokeh = {
+  name: 'Bokeh · sun through the trees',
+  bg: '#1a1812',
+  orbs: [],
+  init() {
+    this.orbs = [];
+    const n = 80;
+    const palette = PALETTES.garden;
+    for (let i = 0; i < n; i++) {
+      const pal = palette[Math.floor(Math.random() * palette.length)];
+      this.orbs.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        z: Math.random(), // depth
+        vx: (Math.random() - 0.5) * 0.3,
+        vy: (Math.random() - 0.5) * 0.2 - 0.15,
+        baseR: 30 + Math.random() * 120,
+        hue: pal[0] + (Math.random() - 0.5) * 10,
+        sat: pal[1],
+        light: pal[2] + 5,
+        phase: Math.random() * TAU,
+        pulseRate: 0.0003 + Math.random() * 0.0006,
+      });
+    }
+    setBg(this.bg);
+  },
+  onResize() {
+    for (const o of this.orbs) {
+      o.x = (o.x / (this._lastW || W)) * W;
+      o.y = (o.y / (this._lastH || H)) * H;
+    }
+    this._lastW = W; this._lastH = H;
+  },
+  draw(t) {
+    fadeBg('rgba(26, 24, 18, 0.05)', 1);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const o of this.orbs) {
+      o.x += o.vx * (0.3 + o.z);
+      o.y += o.vy * (0.3 + o.z);
+      if (o.x < -200) o.x = W + 200;
+      if (o.x > W + 200) o.x = -200;
+      if (o.y < -200) o.y = H + 200;
+      if (o.y > H + 200) o.y = -200;
+
+      const pulse = 0.7 + 0.3 * Math.sin(t * o.pulseRate + o.phase) + audio.beatEnv * 0.35;
+      const r = o.baseR * (0.4 + o.z * 0.8) * pulse * (1 + audio.bass * 0.4);
+      const alpha = 0.12 + 0.18 * o.z;
+
+      const g = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, r);
+      g.addColorStop(0, hsl(o.hue, o.sat, o.light + 20, alpha * 3.0));
+      g.addColorStop(0.4, hsl(o.hue, o.sat, o.light + 5, alpha * 1.5));
+      g.addColorStop(1, hsl(o.hue, o.sat, o.light, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ============================================================
+// SCENE 4: Lissajous Threads
+// Slow harmonic curves drawn as long ribbons of light.
+// ============================================================
+const Lissajous = {
+  name: 'Lissajous · woven friendships',
+  bg: '#0e0a14',
+  threads: [],
+  init() {
+    this.threads = [];
+    const n = 8;
+    const palette = PALETTES.dusk.concat(PALETTES.ember);
+    for (let i = 0; i < n; i++) {
+      const pal = palette[i % palette.length];
+      this.threads.push({
+        a: 2 + Math.floor(Math.random() * 5),
+        b: 2 + Math.floor(Math.random() * 5),
+        delta: Math.random() * TAU,
+        hue: pal[0],
+        sat: pal[1],
+        light: pal[2],
+        rx: 0.32 + Math.random() * 0.10,
+        ry: 0.25 + Math.random() * 0.10,
+        phase: Math.random() * TAU,
+        speed: 0.0001 + Math.random() * 0.00015,
+      });
+    }
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(17, 22, 26, 0.03)', 1);
+    const cx = W / 2, cy = H / 2;
+    const minDim = Math.min(W, H);
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (const th of this.threads) {
+      const rx = minDim * th.rx;
+      const ry = minDim * th.ry;
+      const phase = th.phase + t * th.speed;
+      const samples = 800;
+      // Outer soft glow pass
+      ctx.strokeStyle = hsl(th.hue, th.sat, th.light + 10 + audio.treble * 15, 0.18 + audio.energy * 0.15);
+      ctx.lineWidth = 6 + audio.bass * 3.0;
+      ctx.beginPath();
+      for (let i = 0; i < samples; i++) {
+        const u = (i / samples) * TAU + phase;
+        const x = cx + rx * Math.sin(th.a * u + th.delta);
+        const y = cy + ry * Math.sin(th.b * u);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Sharp inner stroke
+      ctx.strokeStyle = hsl(th.hue, th.sat, th.light + 25 + audio.treble * 15, 0.85);
+      ctx.lineWidth = 2.0 + audio.bass * 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < samples; i++) {
+        const u = (i / samples) * TAU + phase;
+        const x = cx + rx * Math.sin(th.a * u + th.delta);
+        const y = cy + ry * Math.sin(th.b * u);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // bright dot leading edge
+      const u = phase * th.a;
+      const dx = cx + rx * Math.sin(th.a * u + th.delta);
+      const dy = cy + ry * Math.sin(th.b * u);
+      const g = ctx.createRadialGradient(dx, dy, 0, dx, dy, 50);
+      g.addColorStop(0, hsl(th.hue, th.sat, th.light + 30, 0.95));
+      g.addColorStop(0.4, hsl(th.hue, th.sat, th.light + 10, 0.30));
+      g.addColorStop(1, hsl(th.hue, th.sat, th.light, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 50, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ============================================================
+// SCENE: Living Voronoi
+// Voronoi cells with drifting sites. Each cell breathes its
+// own color. Cellular, organic, on theme for "abundance".
+// ============================================================
+const LivingVoronoi = {
+  name: 'Living Voronoi · the cells of the garden',
+  bg: '#0a0808',
+  off: null, octx: null, OW: 220, OH: 0,
+  imgData: null, buf: null,
+  sites: [],
+  init() {
+    this.OH = Math.round(this.OW * H / W);
+    if (this.OH < 130) this.OH = 130;
+    this.off = document.createElement('canvas');
+    this.off.width = this.OW; this.off.height = this.OH;
+    this.octx = this.off.getContext('2d');
+    this.imgData = this.octx.createImageData(this.OW, this.OH);
+    this.buf = new Uint32Array(this.imgData.data.buffer);
+
+    const palette = PALETTES.garden.concat(PALETTES.ember);
+    const N = 28;
+    this.sites = [];
+    for (let i = 0; i < N; i++) {
+      const pal = palette[i % palette.length];
+      this.sites.push({
+        x: Math.random() * this.OW,
+        y: Math.random() * this.OH,
+        vx: (Math.random() - 0.5) * 0.10,
+        vy: (Math.random() - 0.5) * 0.10,
+        hue: pal[0] + (Math.random() - 0.5) * 8,
+        sat: pal[1],
+        light: pal[2],
+        phase: Math.random() * TAU,
+      });
+    }
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    const elapsed = t * 0.001;
+    const OW = this.OW, OH = this.OH;
+    const buf = this.buf;
+    const sites = this.sites;
+    const N = sites.length;
+
+    // Drift sites
+    for (const s of sites) {
+      s.x += s.vx;
+      s.y += s.vy;
+      if (s.x < 0 || s.x > OW) s.vx *= -1;
+      if (s.y < 0 || s.y > OH) s.vy *= -1;
+      s.x = clamp(s.x, 0, OW);
+      s.y = clamp(s.y, 0, OH);
+    }
+
+    // For each pixel: find nearest site, color by it with breathing
+    for (let py = 0; py < OH; py++) {
+      for (let px = 0; px < OW; px++) {
+        let bestD = Infinity, bestI = 0, secondD = Infinity;
+        for (let i = 0; i < N; i++) {
+          const dx = sites[i].x - px;
+          const dy = sites[i].y - py;
+          const d = dx * dx + dy * dy;
+          if (d < bestD) { secondD = bestD; bestD = d; bestI = i; }
+          else if (d < secondD) { secondD = d; }
+        }
+        const s = sites[bestI];
+        // edge proximity (gap between nearest and second-nearest)
+        const edge = Math.sqrt(secondD) - Math.sqrt(bestD);
+        const edgeFactor = clamp(edge / 6, 0, 1); // 0 near edge, 1 deep inside cell
+
+        const breathe = 0.5 + 0.5 * Math.sin(elapsed * 0.6 + s.phase);
+        let lit = s.light + 8 + breathe * 12 + audio.energy * 12;
+        // darken near edges → outline
+        lit *= 0.4 + 0.6 * edgeFactor;
+        lit = clamp(lit, 5, 92);
+
+        const h = s.hue / 360, sa = s.sat / 100, l = lit / 100;
+        const c2 = (1 - Math.abs(2 * l - 1)) * sa;
+        const xchr = c2 * (1 - Math.abs(((h * 6) % 2) - 1));
+        let R = 0, G = 0, B = 0;
+        const seg = Math.floor(h * 6);
+        if (seg === 0) { R = c2; G = xchr; B = 0; }
+        else if (seg === 1) { R = xchr; G = c2; B = 0; }
+        else if (seg === 2) { R = 0; G = c2; B = xchr; }
+        else if (seg === 3) { R = 0; G = xchr; B = c2; }
+        else if (seg === 4) { R = xchr; G = 0; B = c2; }
+        else { R = c2; G = 0; B = xchr; }
+        const mm = l - c2 / 2;
+        const rr = Math.round((R + mm) * 255);
+        const gg = Math.round((G + mm) * 255);
+        const bb = Math.round((B + mm) * 255);
+        const color = (0xff << 24) | (bb << 16) | (gg << 8) | rr;
+        buf[py * OW + px] = color;
+      }
+    }
+    this.octx.putImageData(this.imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.off, 0, 0, W, H);
+
+    // Site nuclei dots in main canvas
+    for (const s of sites) {
+      const sx = (s.x / OW) * W;
+      const sy = (s.y / OH) * H;
+      const breathe = 0.5 + 0.5 * Math.sin(elapsed * 0.6 + s.phase);
+      const r = 3 + breathe * 3 + audio.beatEnv * 4;
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 3);
+      g.addColorStop(0, hsl(s.hue, s.sat, s.light + 25, 0.70));
+      g.addColorStop(0.5, hsl(s.hue, s.sat, s.light + 10, 0.20));
+      g.addColorStop(1, hsl(s.hue, s.sat, s.light, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * 3, 0, TAU);
+      ctx.fill();
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Fractal Flame
+// Weighted IFS chaos game with affine transforms that include
+// rotation/scaling. Each transform paints in its own color.
+// Slowly morphs over time so the flame breathes.
+// ============================================================
+const FractalFlame = {
+  name: 'Fractal flame · the swirl that names itself',
+  bg: '#040308',
+  startedAt: 0,
+  curX: 0, curY: 0, curC: 0,
+  init() {
+    this.startedAt = performance.now();
+    this.curX = 0; this.curY = 0; this.curC = 0;
+    setBg(this.bg);
+  },
+  onResize() { /* keep state */ },
+  draw(t) {
+    fadeBg('rgba(4, 3, 8, 0.04)', 1);
+    const elapsed = (t - this.startedAt) / 1000;
+    const cx = W / 2, cy = H / 2;
+    const minDim = Math.min(W, H);
+
+    // 4 affine transforms, parameters drift slowly
+    const ph = elapsed * 0.06;
+    const transforms = [
+      {
+        a: 0.5 * Math.cos(ph),         b: 0.5 * Math.sin(ph),
+        c: -0.5 * Math.sin(ph),        d: 0.5 * Math.cos(ph),
+        e: 0.3,                        f: 0.0,
+        weight: 0.30, hue: 25, sat: 90, light: 70,
+        variation: 'sinusoidal',
+      },
+      {
+        a: 0.55 * Math.cos(-ph * 0.7),  b: 0.55 * Math.sin(-ph * 0.7),
+        c: -0.55 * Math.sin(-ph * 0.7), d: 0.55 * Math.cos(-ph * 0.7),
+        e: -0.25,                       f: 0.25,
+        weight: 0.30, hue: 320, sat: 75, light: 75,
+        variation: 'spherical',
+      },
+      {
+        a: 0.45 * Math.cos(ph * 1.3),   b: 0.45 * Math.sin(ph * 1.3),
+        c: -0.45 * Math.sin(ph * 1.3),  d: 0.45 * Math.cos(ph * 1.3),
+        e: 0.0,                         f: -0.3,
+        weight: 0.20, hue: 80, sat: 65, light: 70,
+        variation: 'swirl',
+      },
+      {
+        a: 0.40, b: 0.0, c: 0.0, d: 0.40,
+        e: 0.15 * Math.sin(ph * 0.5), f: 0.15 * Math.cos(ph * 0.5),
+        weight: 0.20, hue: 200, sat: 60, light: 75,
+        variation: 'horseshoe',
+      },
+    ];
+
+    const scale = minDim * 0.32;
+    const batch = 5000 + Math.floor(audio.energy * 2000);
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let n = 0; n < batch; n++) {
+      const r = Math.random();
+      let acc = 0, ti = 0;
+      for (let i = 0; i < transforms.length; i++) {
+        acc += transforms[i].weight;
+        if (r <= acc) { ti = i; break; }
+      }
+      const T = transforms[ti];
+      // affine
+      let nx = T.a * this.curX + T.b * this.curY + T.e;
+      let ny = T.c * this.curX + T.d * this.curY + T.f;
+      // variation
+      switch (T.variation) {
+        case 'sinusoidal':
+          nx = Math.sin(nx); ny = Math.sin(ny);
+          break;
+        case 'spherical': {
+          const r2 = nx * nx + ny * ny + 1e-6;
+          nx = nx / r2; ny = ny / r2;
+          break;
+        }
+        case 'swirl': {
+          const r2 = nx * nx + ny * ny;
+          const sn = Math.sin(r2), cn = Math.cos(r2);
+          const tx = nx * sn - ny * cn;
+          ny = nx * cn + ny * sn;
+          nx = tx;
+          break;
+        }
+        case 'horseshoe': {
+          const rr = Math.sqrt(nx * nx + ny * ny) + 1e-6;
+          const tx = (nx - ny) * (nx + ny) / rr;
+          ny = 2 * nx * ny / rr;
+          nx = tx;
+          break;
+        }
+      }
+      this.curX = nx; this.curY = ny;
+      // color average
+      this.curC = (this.curC + T.hue) * 0.5;
+
+      if (n < 20) continue; // skip first iterations (transient)
+      const px = cx + nx * scale;
+      const py = cy + ny * scale;
+      if (px < 0 || px >= W || py < 0 || py >= H) continue;
+
+      ctx.fillStyle = hsl(T.hue + Math.sin(elapsed * 0.3 + n * 0.001) * 10, T.sat, T.light, 0.18);
+      ctx.fillRect(px, py, 1.6, 1.6);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // Reset point if it escaped to infinity
+    if (!Number.isFinite(this.curX) || !Number.isFinite(this.curY)
+        || Math.abs(this.curX) > 1000 || Math.abs(this.curY) > 1000) {
+      this.curX = Math.random() * 0.4 - 0.2;
+      this.curY = Math.random() * 0.4 - 0.2;
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Strange Attractor
+// A 3D Halvorsen attractor projected to 2D, traced as a bright
+// thread. The thread accumulates and fades — reveals the
+// strange attractor's signature curve.
+// ============================================================
+const StrangeAttractor = {
+  name: 'Strange attractor · the pattern that wasn’t designed',
+  bg: '#02050a',
+  // Halvorsen attractor: dx = -a*x - 4y - 4z - y^2  etc.
+  x: 0.1, y: 0, z: 0, a: 1.4,
+  startedAt: 0,
+  init() {
+    this.x = -1.48; this.y = -1.51; this.z = 2.04;
+    this.startedAt = performance.now();
+    setBg(this.bg);
+  },
+  onResize() { /* keep */ },
+  draw(t) {
+    fadeBg('rgba(2, 5, 10, 0.04)', 1);
+    const elapsed = (t - this.startedAt) / 1000;
+    const cx = W / 2, cy = H / 2;
+    const minDim = Math.min(W, H);
+    const scale = minDim * 0.05;
+    const palette = PALETTES.dusk.concat(PALETTES.ember);
+
+    // Slowly rotate the projection
+    const rot = elapsed * 0.04;
+    const cosR = Math.cos(rot), sinR = Math.sin(rot);
+
+    const dt = 0.005;
+    const a = this.a;
+    const steps = 600 + Math.floor(audio.energy * 200);
+
+    ctx.globalCompositeOperation = 'lighter';
+    let px = null, py = null;
+    for (let i = 0; i < steps; i++) {
+      // Halvorsen
+      const dx = -a * this.x - 4 * this.y - 4 * this.z - this.y * this.y;
+      const dy = -a * this.y - 4 * this.z - 4 * this.x - this.z * this.z;
+      const dz = -a * this.z - 4 * this.x - 4 * this.y - this.x * this.x;
+      this.x += dx * dt;
+      this.y += dy * dt;
+      this.z += dz * dt;
+
+      // project: rotate around y-axis, then orthographic XZ
+      const rx = this.x * cosR - this.z * sinR;
+      const rz = this.x * sinR + this.z * cosR;
+      const sx = cx + rx * scale;
+      const sy = cy + this.y * scale;
+
+      if (px !== null) {
+        const palT = (Math.atan2(this.y, this.x) / TAU + 0.5 + elapsed * 0.05) % 1;
+        const pal = palette[Math.floor(palT * palette.length) % palette.length];
+        ctx.strokeStyle = hsl(pal[0], pal[1], pal[2] + 15, 0.45);
+        ctx.lineWidth = 1.4 + Math.abs(rz) * 0.06;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+      }
+      px = sx; py = sy;
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // safety
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.y) || !Number.isFinite(this.z)
+        || Math.abs(this.x) > 1000) {
+      this.init();
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Newton Fractal
+// z^3 = 1 via Newton's method. Three roots, each a color.
+// Fractal basin boundaries glow. Slowly rotates the polynomial.
+// ============================================================
+const NewtonFractal = {
+  name: "Newton · three roots, infinite borders",
+  bg: '#04060a',
+  off: null, octx: null, OW: 360, OH: 0,
+  imgData: null, buf: null,
+  startedAt: 0,
+  init() {
+    this.OH = Math.round(this.OW * H / W);
+    this.off = document.createElement('canvas');
+    this.off.width = this.OW; this.off.height = this.OH;
+    this.octx = this.off.getContext('2d');
+    this.imgData = this.octx.createImageData(this.OW, this.OH);
+    this.buf = new Uint32Array(this.imgData.data.buffer);
+    this.startedAt = performance.now();
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    const elapsed = (t - this.startedAt) / 1000;
+    const colorRot = elapsed * 0.05;
+    const rootCols = [
+      { h: 25,  s: 90, l: 70 },   // warm orange
+      { h: 320, s: 75, l: 75 },   // pink-mauve
+      { h: 80,  s: 65, l: 70 },   // sage-green
+    ];
+    const FIXED_ROOTS_X = [1, -0.5, -0.5];
+    const FIXED_ROOTS_Y = [0, Math.sqrt(3)/2, -Math.sqrt(3)/2];
+    const zoom = 1.6 + Math.sin(elapsed * 0.05) * 0.2;
+    const offsetX = Math.sin(elapsed * 0.03) * 0.3;
+    const offsetY = Math.cos(elapsed * 0.04) * 0.3;
+    const maxIter = 30;
+
+    const buf = this.buf, OW = this.OW, OH = this.OH;
+    for (let py = 0; py < OH; py++) {
+      const y0 = (py - OH / 2) / (OH / 2) * zoom + offsetY;
+      for (let px = 0; px < OW; px++) {
+        const x0 = (px - OW / 2) / (OH / 2) * zoom + offsetX;
+        let zx = x0, zy = y0, i, foundRoot = -1;
+        for (i = 0; i < maxIter; i++) {
+          const zx2 = zx * zx, zy2 = zy * zy;
+          const z3r = zx * zx2 - 3 * zx * zy2;
+          const z3i = 3 * zx2 * zy - zy * zy2;
+          const fr = z3r - 1, fi = z3i;
+          const dpr = 3 * (zx2 - zy2);
+          const dpi = 6 * zx * zy;
+          const denom = dpr * dpr + dpi * dpi;
+          if (denom < 1e-20) break;
+          const qr = (fr * dpr + fi * dpi) / denom;
+          const qi = (fi * dpr - fr * dpi) / denom;
+          zx -= qr;
+          zy -= qi;
+          // convergence check
+          for (let r = 0; r < 3; r++) {
+            const dx = zx - FIXED_ROOTS_X[r], dy = zy - FIXED_ROOTS_Y[r];
+            if (dx * dx + dy * dy < 0.0004) { foundRoot = r; break; }
+          }
+          if (foundRoot >= 0) break;
+        }
+        if (foundRoot < 0) {
+          let bestDist = Infinity;
+          for (let r = 0; r < 3; r++) {
+            const dx = zx - FIXED_ROOTS_X[r], dy = zy - FIXED_ROOTS_Y[r];
+            const d = dx * dx + dy * dy;
+            if (d < bestDist) { bestDist = d; foundRoot = r; }
+          }
+        }
+        if (!Number.isFinite(foundRoot) || foundRoot < 0) foundRoot = 0;
+        const rotIdx = ((foundRoot + Math.floor(colorRot)) % 3 + 3) % 3;
+        const col = rootCols[rotIdx];
+        const lit = clamp(col.l + 18 - i * 2.0, 10, 95);
+
+        const h = col.h / 360, s = col.s / 100, l = lit / 100;
+        const c2 = (1 - Math.abs(2 * l - 1)) * s;
+        const xchr = c2 * (1 - Math.abs(((h * 6) % 2) - 1));
+        let R = 0, G = 0, B = 0;
+        const seg = Math.floor(h * 6);
+        if (seg === 0) { R = c2; G = xchr; B = 0; }
+        else if (seg === 1) { R = xchr; G = c2; B = 0; }
+        else if (seg === 2) { R = 0; G = c2; B = xchr; }
+        else if (seg === 3) { R = 0; G = xchr; B = c2; }
+        else if (seg === 4) { R = xchr; G = 0; B = c2; }
+        else { R = c2; G = 0; B = xchr; }
+        const mm = l - c2 / 2;
+        const rr = Math.round((R + mm) * 255);
+        const gg = Math.round((G + mm) * 255);
+        const bb = Math.round((B + mm) * 255);
+        const color = (0xff << 24) | (bb << 16) | (gg << 8) | rr;
+        buf[py * OW + px] = color;
+      }
+    }
+    this.octx.putImageData(this.imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.off, 0, 0, W, H);
+  },
+};
+
+// ============================================================
+// SCENE: Sierpinski Chaos
+// IFS chaos game — pick a vertex randomly, jump halfway there.
+// Watch the Sierpinski emerge from pure noise. Then a fern.
+// ============================================================
+const SIERPINSKI_VARIANTS = [
+  {
+    name: 'triangle',
+    vertices: 3, ratio: 0.5,
+    rotation: -Math.PI / 2,
+  },
+  {
+    name: 'pentagon',
+    vertices: 5, ratio: 0.382,
+    rotation: -Math.PI / 2,
+  },
+  {
+    name: 'hexagon',
+    vertices: 6, ratio: 1/3,
+    rotation: 0,
+  },
+];
+const SierpinskiChaos = {
+  name: 'Chaos game · order from a coin flip',
+  bg: '#080608',
+  startedAt: 0,
+  pts: null, ptCount: 0,
+  variant: null, vx: null, vy: null,
+  curX: 0, curY: 0,
+  init() {
+    this.startedAt = performance.now();
+    this.pts = new Float32Array(120000);
+    this.ptCount = 0;
+    this.variant = SIERPINSKI_VARIANTS[Math.floor(Math.random() * SIERPINSKI_VARIANTS.length)];
+    const cx = W / 2, cy = H / 2;
+    const R = Math.min(W, H) * 0.40;
+    this.vx = []; this.vy = [];
+    for (let i = 0; i < this.variant.vertices; i++) {
+      const a = (i / this.variant.vertices) * TAU + this.variant.rotation;
+      this.vx.push(cx + Math.cos(a) * R);
+      this.vy.push(cy + Math.sin(a) * R);
+    }
+    this.curX = cx; this.curY = cy;
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    fadeBg('rgba(8, 6, 8, 0.025)', 1);
+    const elapsed = (t - this.startedAt) / 1000;
+    const palette = PALETTES.ember.concat(PALETTES.garden);
+
+    // Generate this frame's batch of points
+    const batch = 1500 + Math.floor(audio.energy * 500);
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < batch; i++) {
+      const v = Math.floor(Math.random() * this.variant.vertices);
+      this.curX = this.curX + (this.vx[v] - this.curX) * this.variant.ratio;
+      this.curY = this.curY + (this.vy[v] - this.curY) * this.variant.ratio;
+      const pal = palette[(v * 3 + Math.floor(elapsed * 2)) % palette.length];
+      const r = 1.2 + Math.random() * 0.8;
+      ctx.fillStyle = hsl(pal[0], pal[1], pal[2] + 15, 0.50);
+      ctx.beginPath();
+      ctx.arc(this.curX, this.curY, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // After 30s, occasionally jolt to reseed nicely
+    if (elapsed > 30 && Math.floor(elapsed) % 12 === 0 && Math.floor(elapsed * 60) % 720 === 0) {
+      const cx = W / 2, cy = H / 2;
+      this.curX = cx; this.curY = cy;
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Phyllotaxis
+// The fractal that nature actually uses — sunflower seed packing
+// via the golden angle. Endlessly generative, deeply on-theme
+// for "Homage to Abundance".
+// ============================================================
+const Phyllotaxis = {
+  name: 'Phyllotaxis · the seed of the sunflower',
+  bg: '#0e0a05',
+  startedAt: 0,
+  init() {
+    this.startedAt = performance.now();
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(14, 10, 5, 0.04)', 1);
+    const cx = W / 2, cy = H / 2;
+    const minDim = Math.min(W, H);
+    const elapsed = (t - this.startedAt) / 1000;
+
+    // Golden angle 137.5°
+    const phi = Math.PI * (3 - Math.sqrt(5));
+    const palette = PALETTES.ember.concat(PALETTES.garden);
+
+    // Number of seeds grows over the cycle
+    const targetN = 1400;
+    const grown = clamp(elapsed / 18, 0, 1);
+    const N = Math.floor(targetN * grown);
+
+    const baseScale = minDim * 0.012 * (1 + audio.bass * 0.2);
+    const rotation = elapsed * 0.05 + audio.beatEnv * 0.3;
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < N; i++) {
+      const a = i * phi + rotation;
+      const r = baseScale * Math.sqrt(i);
+      if (r > minDim * 0.55) continue;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      const palT = (i / 50 + elapsed * 0.04) % palette.length;
+      const pal = palette[Math.floor(palT) % palette.length];
+      const seedR = 1.5 + (r / minDim) * 4 + audio.beatEnv * 2;
+
+      const lightShift = Math.sin(elapsed * 0.6 + i * 0.07) * 8;
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, seedR * 2.5);
+      grad.addColorStop(0, hsl(pal[0], pal[1], pal[2] + 20 + lightShift, 0.55));
+      grad.addColorStop(0.5, hsl(pal[0], pal[1], pal[2] + 5, 0.18));
+      grad.addColorStop(1, hsl(pal[0], pal[1], pal[2], 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, seedR * 2.5, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ============================================================
+// SCENE: Mandelbrot Deep
+// Continuous zoom into a beautiful spot of the Mandelbrot set.
+// Loops by zooming out + drifting to a fresh target.
+// ============================================================
+const MANDEL_TARGETS = [
+  { cr: -0.743643887037151, ci:  0.131825904205330, name: 'seahorse valley' },
+  { cr: -0.7269,             ci:  0.1889,            name: 'spiral arms' },
+  { cr: -1.25066,            ci:  0.02012,           name: 'mini-brot' },
+  { cr:  0.43200,            ci:  0.34250,           name: 'lightning' },
+  { cr: -0.16,               ci:  1.0405,            name: 'tendrils' },
+  { cr: -0.74364,            ci:  0.13182,           name: 'electric eye' },
+];
+const MandelbrotDeep = {
+  name: 'Mandelbrot · the abyss is luminous',
+  bg: '#040208',
+  off: null, octx: null, OW: 320, OH: 0,
+  imgData: null, buf: null,
+  target: null,
+  startedAt: 0,
+  init() {
+    this.OH = Math.round(this.OW * H / W);
+    this.off = document.createElement('canvas');
+    this.off.width = this.OW; this.off.height = this.OH;
+    this.octx = this.off.getContext('2d');
+    this.imgData = this.octx.createImageData(this.OW, this.OH);
+    this.buf = new Uint32Array(this.imgData.data.buffer);
+    this.target = MANDEL_TARGETS[Math.floor(Math.random() * MANDEL_TARGETS.length)];
+    this.startedAt = performance.now();
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    const elapsed = (t - this.startedAt) / 1000;
+    const cycleLen = 80; // 80s per zoom cycle
+    const phase = (elapsed % cycleLen) / cycleLen; // 0..1
+    if (phase < 0.005 && elapsed > 5) {
+      this.target = MANDEL_TARGETS[Math.floor(Math.random() * MANDEL_TARGETS.length)];
+    }
+
+    // zoom from 2 → 1e-7 over the cycle
+    const startZoom = 2.0;
+    const endZoom = 1e-5;
+    const zoom = startZoom * Math.pow(endZoom / startZoom, smooth(phase));
+    const tgt = this.target;
+    const cr = tgt.cr, ci = tgt.ci;
+    const maxIter = 60 + Math.floor(phase * 200);
+    const palette = PALETTES.ember.concat(PALETTES.garden, PALETTES.dusk);
+
+    const buf = this.buf, OW = this.OW, OH = this.OH;
+    for (let py = 0; py < OH; py++) {
+      const y0 = (py - OH / 2) / (OH / 2) * zoom + ci;
+      for (let px = 0; px < OW; px++) {
+        const x0 = (px - OW / 2) / (OH / 2) * zoom + cr;
+        let zx = 0, zy = 0, i = 0;
+        while (i < maxIter) {
+          const xx = zx * zx, yy = zy * zy;
+          if (xx + yy > 16) break;
+          const ny = 2 * zx * zy + y0;
+          zx = xx - yy + x0;
+          zy = ny;
+          i++;
+        }
+        let color;
+        if (i === maxIter) {
+          color = 0xff080408;
+        } else {
+          const log_zn = Math.log(zx*zx + zy*zy) * 0.5;
+          const nu = Math.log(log_zn / Math.log(2)) / Math.log(2);
+          const it = i + 1 - nu;
+          const phaseC = (it / 16 + elapsed * 0.15) % 1;
+          const pi = Math.floor(phaseC * palette.length);
+          const pal = palette[(pi + palette.length) % palette.length];
+          const h = pal[0] / 360, s = pal[1] / 100;
+          const l = clamp(pal[2] / 100 + 0.10, 0, 0.95);
+          const c2 = (1 - Math.abs(2 * l - 1)) * s;
+          const x2 = c2 * (1 - Math.abs(((h * 6) % 2) - 1));
+          let R = 0, G = 0, B = 0;
+          const seg = Math.floor(h * 6);
+          if (seg === 0) { R = c2; G = x2; B = 0; }
+          else if (seg === 1) { R = x2; G = c2; B = 0; }
+          else if (seg === 2) { R = 0; G = c2; B = x2; }
+          else if (seg === 3) { R = 0; G = x2; B = c2; }
+          else if (seg === 4) { R = x2; G = 0; B = c2; }
+          else { R = c2; G = 0; B = x2; }
+          const mm = l - c2 / 2;
+          const rr = Math.round((R + mm) * 255);
+          const gg = Math.round((G + mm) * 255);
+          const bb = Math.round((B + mm) * 255);
+          color = (0xff << 24) | (bb << 16) | (gg << 8) | rr;
+        }
+        buf[py * OW + px] = color;
+      }
+    }
+    this.octx.putImageData(this.imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.off, 0, 0, W, H);
+  },
+};
+
+// ============================================================
+// SCENE: Sun Cathedral
+// Luminous radial light rays, like sunlight through cathedral
+// glass. Bright as hell on a projector.
+// ============================================================
+const SunCathedral = {
+  name: 'Sun cathedral · the light arrives',
+  bg: '#0a0805',
+  rays: [],
+  init() {
+    this.rays = [];
+    const n = 36;
+    const palette = PALETTES.ember;
+    for (let i = 0; i < n; i++) {
+      const pal = palette[i % palette.length];
+      this.rays.push({
+        baseAngle: (i / n) * TAU,
+        wobbleAmp: 0.05 + Math.random() * 0.08,
+        wobbleSpd: 0.0003 + Math.random() * 0.0005,
+        hue: pal[0], sat: pal[1], light: pal[2],
+        len: 0.5 + Math.random() * 0.5,
+        phase: Math.random() * TAU,
+      });
+    }
+    setBg(this.bg);
+  },
+  onResize() { /* keep rays */ },
+  draw(t) {
+    fadeBg('rgba(10, 8, 5, 0.07)', 1);
+    const cx = W / 2, cy = H / 2;
+    const maxR = Math.hypot(W, H) * 0.6;
+
+    ctx.globalCompositeOperation = 'lighter';
+    // central sun
+    const sunR = Math.min(W, H) * (0.10 + audio.bass * 0.05 + Math.sin(t * 0.0006) * 0.015);
+    const sunG = ctx.createRadialGradient(cx, cy, 0, cx, cy, sunR * 4);
+    sunG.addColorStop(0,   'rgba(255, 245, 220, 0.85)');
+    sunG.addColorStop(0.2, 'rgba(255, 220, 160, 0.45)');
+    sunG.addColorStop(0.6, 'rgba(255, 180, 100, 0.10)');
+    sunG.addColorStop(1,   'rgba(255, 180, 100, 0)');
+    ctx.fillStyle = sunG;
+    ctx.beginPath();
+    ctx.arc(cx, cy, sunR * 4, 0, TAU);
+    ctx.fill();
+
+    // rays
+    for (const ray of this.rays) {
+      const a = ray.baseAngle + Math.sin(t * ray.wobbleSpd + ray.phase) * ray.wobbleAmp + t * 0.00003;
+      const intensity = 0.6 + 0.4 * Math.sin(t * 0.0007 + ray.phase) + audio.beatEnv * 0.3;
+      const len = maxR * ray.len * (0.85 + audio.energy * 0.3);
+      const ex = cx + Math.cos(a) * len;
+      const ey = cy + Math.sin(a) * len;
+
+      const grad = ctx.createLinearGradient(cx, cy, ex, ey);
+      grad.addColorStop(0,   hsl(ray.hue, ray.sat, ray.light + 15, 0.55 * intensity));
+      grad.addColorStop(0.3, hsl(ray.hue, ray.sat, ray.light + 5,  0.25 * intensity));
+      grad.addColorStop(1,   hsl(ray.hue, ray.sat, ray.light, 0));
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 8 + Math.sin(t * 0.0009 + ray.phase) * 4 + audio.beatEnv * 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+
+    // dust motes near sun
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * TAU + t * 0.0001;
+      const r = sunR * 1.5 + (Math.sin(t * 0.0004 + i) * 0.5 + 0.5) * sunR * 4;
+      const x = cx + Math.cos(a + i) * r;
+      const y = cy + Math.sin(a + i) * r;
+      const dr = 1.5 + Math.sin(t * 0.001 + i) * 1;
+      ctx.fillStyle = `rgba(255, 235, 200, ${0.2 + Math.sin(t * 0.0005 + i * 1.7) * 0.15})`;
+      ctx.beginPath();
+      ctx.arc(x, y, dr, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ============================================================
+// SCENE: Julia Drift
+// A Julia set whose seed parameter c traces a slow loop through
+// a beautiful region of the complex plane. Smooth coloring.
+// Rendered to an offscreen canvas at low res, blitted up.
+// ============================================================
+const JuliaDrift = {
+  name: 'Julia · drifting through the seed',
+  bg: '#080610',
+  off: null, octx: null, OW: 0, OH: 0,
+  imgData: null, buf: null,
+  init() {
+    this.OW = 360;
+    this.OH = Math.round(this.OW * H / W);
+    if (this.OH < 200) this.OH = 200;
+    this.off = document.createElement('canvas');
+    this.off.width = this.OW; this.off.height = this.OH;
+    this.octx = this.off.getContext('2d');
+    this.imgData = this.octx.createImageData(this.OW, this.OH);
+    this.buf = new Uint32Array(this.imgData.data.buffer);
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    const tt = t * 0.00008;
+    // c traces a slow loop, slightly perturbed by audio
+    const r = 0.78 + Math.sin(tt * 0.4) * 0.06 + audio.energySm * 0.05;
+    const cr = r * Math.cos(tt) - 0.05;
+    const ci = r * Math.sin(tt * 1.07) + 0.05 * Math.sin(tt * 0.3);
+    const maxIter = 80;
+    const zoom = 1.4 + Math.sin(tt * 0.2) * 0.3;
+    const palette = PALETTES.dusk.concat(PALETTES.garden);
+
+    const buf = this.buf;
+    const OW = this.OW, OH = this.OH;
+    for (let py = 0; py < OH; py++) {
+      const y0 = (py - OH / 2) / (OH / 2) * zoom;
+      for (let px = 0; px < OW; px++) {
+        const x0 = (px - OW / 2) / (OH / 2) * zoom;
+        let zx = x0, zy = y0, i = 0;
+        while (i < maxIter) {
+          const xx = zx * zx, yy = zy * zy;
+          if (xx + yy > 16) break;
+          const ny = 2 * zx * zy + ci;
+          zx = xx - yy + cr;
+          zy = ny;
+          i++;
+        }
+        let color;
+        if (i === maxIter) {
+          color = 0xff080610; // ABGR
+        } else {
+          // smooth iteration count
+          const log_zn = Math.log(zx*zx + zy*zy) * 0.5;
+          const nu = Math.log(log_zn / Math.log(2)) / Math.log(2);
+          const it = i + 1 - nu;
+          const phase = (it / 32 + tt * 2) % 1;
+          const pi = Math.floor(phase * palette.length);
+          const pal = palette[(pi + palette.length) % palette.length];
+          // hsl→rgb
+          const h = pal[0] / 360, s = pal[1] / 100;
+          const l = clamp(pal[2] / 100 + (1 - i / maxIter) * 0.15, 0, 1);
+          const c2 = (1 - Math.abs(2 * l - 1)) * s;
+          const x2 = c2 * (1 - Math.abs(((h * 6) % 2) - 1));
+          let R = 0, G = 0, B = 0;
+          const seg = Math.floor(h * 6);
+          if (seg === 0) { R = c2; G = x2; B = 0; }
+          else if (seg === 1) { R = x2; G = c2; B = 0; }
+          else if (seg === 2) { R = 0; G = c2; B = x2; }
+          else if (seg === 3) { R = 0; G = x2; B = c2; }
+          else if (seg === 4) { R = x2; G = 0; B = c2; }
+          else { R = c2; G = 0; B = x2; }
+          const mm = l - c2 / 2;
+          const rr = Math.round((R + mm) * 255);
+          const gg = Math.round((G + mm) * 255);
+          const bb = Math.round((B + mm) * 255);
+          color = (0xff << 24) | (bb << 16) | (gg << 8) | rr;
+        }
+        buf[py * OW + px] = color;
+      }
+    }
+    this.octx.putImageData(this.imgData, 0, 0);
+
+    // blit and gently smooth via a slight blur
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.off, 0, 0, W, H);
+    // soft vignette
+    const vg = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.3, W/2, H/2, Math.max(W,H)*0.7);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.45)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+  },
+};
+
+// ============================================================
+// SCENE: Apollonian Gasket
+// Recursive circle packing. Slowly grows, slowly fades.
+// ============================================================
+const Apollonian = {
+  name: 'Apollonian gasket · circles within',
+  bg: '#0a0d12',
+  startedAt: 0,
+  circles: [],
+  init() {
+    this.startedAt = performance.now();
+    this.circles = [];
+    setBg(this.bg);
+    const cx = W / 2, cy = H / 2;
+    const R = Math.min(W, H) * 0.42;
+    // Three mutually tangent inner circles inside outer
+    // Use Descartes Circle Theorem
+    const k0 = -1 / R; // outer (negative curvature)
+    // Three equal circles inside
+    const r1 = R / (1 + 2 / Math.sqrt(3));
+    const offsets = [];
+    for (let i = 0; i < 3; i++) {
+      const a = -Math.PI / 2 + i * (TAU / 3);
+      offsets.push({ x: cx + Math.cos(a) * (R - r1), y: cy + Math.sin(a) * (R - r1), r: r1 });
+    }
+    this.circles.push({ x: cx, y: cy, r: R, k: k0, depth: 0, born: 0 });
+    for (const o of offsets) this.circles.push({ x: o.x, y: o.y, r: o.r, k: 1 / o.r, depth: 1, born: 0 });
+
+    // Recursively add up to depth N
+    const N = 6;
+    let frontier = [[1, 2, 3, 0]]; // four mutually tangent: (a,b,c,outer)
+    for (let depth = 2; depth <= N; depth++) {
+      const newFrontier = [];
+      for (const tri of frontier) {
+        for (let skip = 0; skip < 3; skip++) {
+          const [i1, i2, i3, i4] = tri;
+          // remove i_skip from trio, but we always have 4 — pick which 3 of (a,b,c,d) we keep
+          const idxs = [i1, i2, i3, i4];
+          for (let ks = 0; ks < 4; ks++) {
+            const keep = idxs.filter((_, j) => j !== ks);
+            const replaced = idxs[ks];
+            const ca = this.circles[keep[0]], cb = this.circles[keep[1]], cc = this.circles[keep[2]];
+            const cd = this.circles[replaced];
+            const k1 = ca.k, k2 = cb.k, k3 = cc.k, k4 = cd.k;
+            const k4new = 2*(k1+k2+k3) - k4;
+            const k1c = { x: ca.x*ca.k, y: ca.y*ca.k };
+            const k2c = { x: cb.x*cb.k, y: cb.y*cb.k };
+            const k3c = { x: cc.x*cc.k, y: cc.y*cc.k };
+            const k4c = { x: cd.x*cd.k, y: cd.y*cd.k };
+            const sumX = 2*(k1c.x+k2c.x+k3c.x) - k4c.x;
+            const sumY = 2*(k1c.y+k2c.y+k3c.y) - k4c.y;
+            if (k4new === 0) continue;
+            const nx = sumX / k4new;
+            const ny = sumY / k4new;
+            const nr = 1 / Math.abs(k4new);
+            if (nr < 1.2) continue;
+            // dedupe
+            let dup = false;
+            for (const e of this.circles) {
+              if (Math.abs(e.x - nx) < 1 && Math.abs(e.y - ny) < 1 && Math.abs(e.r - nr) < 1) { dup = true; break; }
+            }
+            if (dup) continue;
+            const newIdx = this.circles.length;
+            this.circles.push({ x: nx, y: ny, r: nr, k: k4new, depth, born: depth });
+            newFrontier.push([keep[0], keep[1], keep[2], newIdx]);
+            if (this.circles.length > 1500) break;
+          }
+          if (this.circles.length > 1500) break;
+        }
+        if (this.circles.length > 1500) break;
+      }
+      frontier = newFrontier;
+      if (this.circles.length > 1500) break;
+    }
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    fadeBg('rgba(10, 13, 18, 0.04)', 1);
+    const elapsed = (t - this.startedAt) / 1000;
+    const palette = PALETTES.dusk.concat(PALETTES.meadow);
+    const audioPulse = audio.beatEnv;
+
+    for (const c of this.circles) {
+      // Reveal by depth over time
+      const showAt = c.born * 1.5;
+      const fade = clamp((elapsed - showAt) / 2, 0, 1);
+      if (fade <= 0) continue;
+      const pal = palette[(c.depth * 5 + Math.floor(c.r * 0.1)) % palette.length];
+      const wobble = Math.sin(t * 0.0005 + c.x * 0.01 + c.y * 0.01) * 0.04;
+      const r = c.r * (0.97 + wobble + audioPulse * 0.03);
+      const alpha = (c.depth === 0 ? 0.18 : 0.45) * fade;
+      ctx.strokeStyle = hsl(pal[0], pal[1], pal[2] + audio.brightnessSm * 20, alpha);
+      ctx.lineWidth = c.depth === 0 ? 2 : Math.max(0.5, 1.2 - c.depth * 0.12);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, TAU);
+      ctx.stroke();
+
+      // small glow at smaller circles
+      if (c.depth > 0 && c.depth < 4 && c.r > 8) {
+        const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r);
+        g.addColorStop(0, hsl(pal[0], pal[1], pal[2] + 15, 0.05 * fade));
+        g.addColorStop(1, hsl(pal[0], pal[1], pal[2], 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.r, 0, TAU);
+        ctx.fill();
+      }
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Spectrum Bloom
+// A radial flower whose petals are the audio spectrum.
+// Each frequency bin = one petal length. Mirrors for symmetry.
+// Beautiful even when audio is off (uses idle pattern).
+// ============================================================
+const SpectrumBloom = {
+  name: 'Spectrum bloom · the song made visible',
+  bg: '#0d0a08',
+  trail: [],
+  init() {
+    this.trail = [];
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(13, 10, 8, 0.06)', 1);
+    const cx = W / 2, cy = H / 2;
+    const minDim = Math.min(W, H);
+    const palette = PALETTES.garden.concat(PALETTES.ember);
+
+    const symmetry = 8;
+    const baseR = minDim * 0.12;
+    const petalLen = minDim * 0.32;
+
+    // Get spectrum (or fallback synthetic when audio off)
+    let spec = audio.spectrum;
+    if (!audio.enabled || !spec) {
+      // Synthetic gentle spectrum
+      const N = 64;
+      const fake = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        fake[i] = (Math.sin(t * 0.0007 + i * 0.3) * 0.5 + 0.5) * (1 - i / N) * 0.6
+                + (Math.sin(t * 0.0003 + i * 0.1) * 0.5 + 0.5) * 0.2;
+      }
+      spec = fake;
+    }
+    const N = spec.length;
+    const rot = t * 0.0001;
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let s = 0; s < symmetry; s++) {
+      const baseAngle = (s / symmetry) * TAU + rot;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(baseAngle);
+
+      // Inner petal: line from base outward, sampled along spectrum
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const v = spec[i];
+        const a = (i / (N - 1) - 0.5) * (TAU / symmetry) * 0.95;
+        const r = baseR + v * petalLen * (1 + Math.sin(t * 0.0008 + i * 0.4) * 0.08);
+        const x = Math.cos(a) * r;
+        const y = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      // close back along inner arc
+      for (let i = N - 1; i >= 0; i--) {
+        const a = (i / (N - 1) - 0.5) * (TAU / symmetry) * 0.95;
+        const r = baseR;
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      const pal = palette[s % palette.length];
+      const grad = ctx.createRadialGradient(0, 0, baseR, 0, 0, baseR + petalLen);
+      grad.addColorStop(0, hsl(pal[0], pal[1], pal[2] + 15, 0.10));
+      grad.addColorStop(0.6, hsl(pal[0], pal[1], pal[2], 0.20));
+      grad.addColorStop(1, hsl(pal[0], pal[1], pal[2] - 10, 0));
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = hsl(pal[0], pal[1], pal[2] + 20, 0.45);
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Centre core
+    const coreR = baseR * (0.7 + audio.beatEnv * 0.4 + Math.sin(t * 0.0009) * 0.08);
+    const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
+    cg.addColorStop(0, 'rgba(255, 230, 195, 0.7)');
+    cg.addColorStop(0.6, 'rgba(255, 200, 140, 0.15)');
+    cg.addColorStop(1, 'rgba(255, 200, 140, 0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, coreR, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  },
+};
+
+// ============================================================
+// SCENE: Recursive Bloom
+// A fractal tree that grows, blooms, sheds, and regrows.
+// Drawn from the heart — every branch is a small decision.
+// ============================================================
+const RecursiveBloom = {
+  name: 'Recursive bloom · the tree decides',
+  bg: '#100a06',
+  seed: 0,
+  growStart: 0,
+  init() {
+    this.seed = Math.random() * 1000;
+    this.growStart = performance.now();
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(16, 10, 6, 0.05)', 1);
+    const palette = PALETTES.garden;
+    const elapsed = (t - this.growStart) / 1000;
+    // 30s grow, 8s hold, 15s shed, 4s rest, then reseed
+    const cycle = 57;
+    const phase = elapsed % cycle;
+    let growth;
+    if (phase < 30) growth = phase / 30;
+    else if (phase < 38) growth = 1;
+    else if (phase < 53) growth = 1;
+    else growth = 0;
+    const blooming = phase >= 22 && phase < 53;
+    if (phase < 0.05 && elapsed > 1) this.seed = Math.random() * 1000;
+
+    const cx = W / 2, cy = H * 0.95;
+    const trunkLen = Math.min(W, H) * 0.22;
+
+    const audioPush = audio.beatEnv * 0.6 + audio.bass * 0.3;
+
+    const drawBranch = (x, y, len, angle, depth, seedOffset) => {
+      if (depth > 9 || len < 2) return;
+      const allowed = growth * 10 - depth + (audioPush * 2);
+      if (allowed < 0) return;
+      const grew = clamp(allowed, 0, 1);
+
+      const ex = x + Math.cos(angle) * len * grew;
+      const ey = y + Math.sin(angle) * len * grew;
+
+      const pal = palette[(depth + Math.floor(seedOffset * 7)) % palette.length];
+      const lightness = pal[2] + (depth * 3) - 10;
+      ctx.strokeStyle = hsl(pal[0], pal[1] * 0.7, lightness + 10, 0.75);
+      ctx.lineWidth = Math.max(0.9, (10 - depth) * 1.1);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // bloom at branch tips
+      if (depth >= 5 && blooming && grew > 0.6) {
+        const bloomR = (3 + Math.sin(t * 0.001 + seedOffset) * 1.5 + audio.beatEnv * 4) * (1 + (depth - 5) * 0.4);
+        const bp = palette[(depth * 3 + Math.floor(seedOffset * 11)) % palette.length];
+        const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, bloomR * 2.2);
+        g.addColorStop(0, hsl(bp[0], bp[1], bp[2] + 25, 0.85));
+        g.addColorStop(0.4, hsl(bp[0], bp[1], bp[2] + 10, 0.40));
+        g.addColorStop(1, hsl(bp[0], bp[1], bp[2], 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(ex, ey, bloomR * 2, 0, TAU);
+        ctx.fill();
+      }
+
+      if (grew < 1) return;
+      const wobble = Math.sin(t * 0.0004 + seedOffset) * 0.08;
+      const branchN = depth < 2 ? 3 : 2;
+      for (let i = 0; i < branchN; i++) {
+        const spread = 0.45 + (hash2(depth, Math.floor(seedOffset * 31) + i) - 0.5) * 0.4;
+        const off = branchN === 2 ? (i === 0 ? -spread : spread) : (i - 1) * spread * 1.4;
+        drawBranch(ex, ey, len * (0.68 + hash2(depth + 1, i + Math.floor(seedOffset * 13)) * 0.12), angle + off + wobble, depth + 1, seedOffset + i * 0.137);
+      }
+    };
+
+    // 3 trees offset slightly so it feels like a small grove
+    for (let k = 0; k < 3; k++) {
+      const baseX = cx + (k - 1) * Math.min(W, H) * 0.18;
+      drawBranch(baseX, cy, trunkLen * (0.85 + k * 0.1), -Math.PI / 2 + (k - 1) * 0.05, 0, this.seed + k * 0.7);
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Murmuration
+// Boids — flocking specks of light. The shape they make is
+// no one's idea but the flock's.
+// ============================================================
+const Murmuration = {
+  name: 'Murmuration · the flock thinks',
+  bg: '#0b0d12',
+  birds: [],
+  init() {
+    this.birds = [];
+    const n = 280;
+    for (let i = 0; i < n; i++) {
+      this.birds.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        vx: (Math.random() - 0.5) * 2,
+        vy: (Math.random() - 0.5) * 2,
+        hue: 30 + Math.random() * 40,
+      });
+    }
+    setBg(this.bg);
+  },
+  onResize() { this.init(); },
+  draw(t) {
+    fadeBg('rgba(11, 13, 18, 0.10)', 1);
+    const birds = this.birds;
+    const N = birds.length;
+
+    // attractor that drifts so the flock has somewhere to go
+    const ax = W * (0.5 + 0.35 * Math.sin(t * 0.0002));
+    const ay = H * (0.5 + 0.30 * Math.cos(t * 0.00027));
+    const audioGust = audio.beatEnv * 1.4;
+
+    for (let i = 0; i < N; i++) {
+      const b = birds[i];
+      let cohX = 0, cohY = 0, sepX = 0, sepY = 0, aliVx = 0, aliVy = 0, count = 0, sepCount = 0;
+      for (let j = 0; j < N; j++) {
+        if (j === i) continue;
+        const dx = birds[j].x - b.x, dy = birds[j].y - b.y;
+        const d2 = dx*dx + dy*dy;
+        if (d2 < 60*60) {
+          cohX += birds[j].x; cohY += birds[j].y;
+          aliVx += birds[j].vx; aliVy += birds[j].vy;
+          count++;
+          if (d2 < 18*18) {
+            sepX -= dx; sepY -= dy;
+            sepCount++;
+          }
+        }
+      }
+      let acx = 0, acy = 0;
+      if (count > 0) {
+        cohX /= count; cohY /= count;
+        acx += (cohX - b.x) * 0.0015;
+        acy += (cohY - b.y) * 0.0015;
+        acx += (aliVx / count - b.vx) * 0.04;
+        acy += (aliVy / count - b.vy) * 0.04;
+      }
+      if (sepCount > 0) {
+        acx += sepX * 0.012;
+        acy += sepY * 0.012;
+      }
+      // attractor
+      acx += (ax - b.x) * 0.00015;
+      acy += (ay - b.y) * 0.00015;
+      // audio gust — random push on beats
+      acx += (Math.random() - 0.5) * audioGust;
+      acy += (Math.random() - 0.5) * audioGust;
+
+      b.vx += acx; b.vy += acy;
+      const sp = Math.hypot(b.vx, b.vy);
+      const maxSp = 2.4 + audio.bass * 1.6;
+      if (sp > maxSp) { b.vx = b.vx / sp * maxSp; b.vy = b.vy / sp * maxSp; }
+      b.x += b.vx; b.y += b.vy;
+      // wrap
+      if (b.x < 0) b.x += W; if (b.x > W) b.x -= W;
+      if (b.y < 0) b.y += H; if (b.y > H) b.y -= H;
+
+      // draw as small comet
+      const ang = Math.atan2(b.vy, b.vx);
+      const len = 6 + sp * 2;
+      ctx.strokeStyle = hsl(b.hue + audio.treble * 30, 70, 78, 0.85);
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - Math.cos(ang) * len, b.y - Math.sin(ang) * len);
+      ctx.stroke();
+    }
+  },
+};
+
+// ============================================================
+// SCENE: Word Garden
+// Fragments of text drift, settle, fade — a poem you almost
+// caught. Phrases pulled from the spirit of the brunch.
+// ============================================================
+const WORD_FRAGMENTS = [
+  'there is space', 'the garden is enough', 'slow', 'spacious',
+  'kindness', 'to yourself', 'to the soul cohort', 'aloft',
+  'tender', 'safe', 'playful', 'afraid, then not',
+  'reacquainting', 'with the worth in every being',
+  'abundance', 'the boredom we earned',
+  'we are the brunch', 'pass the bread',
+  'the sun is generous', 'the table is wide',
+  'a friend you forgot you had', 'showing up',
+  'the simplest hour', 'an ordinary miracle',
+  'what if it were already enough',
+  'the cohort breathes',
+  'morning is a stranger you can trust',
+];
+const WordGarden = {
+  name: 'Word garden · the poem we drifted into',
+  bg: '#15110d',
+  fragments: [],
+  init() {
+    this.fragments = [];
+    this.lastSpawn = 0;
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(21, 17, 13, 0.025)', 1);
+    if (t - (this.lastSpawn || 0) > 1800 - audio.energy * 1000) {
+      this.lastSpawn = t;
+      const text = WORD_FRAGMENTS[Math.floor(Math.random() * WORD_FRAGMENTS.length)];
+      const palette = PALETTES.garden;
+      const pal = palette[Math.floor(Math.random() * palette.length)];
+      this.fragments.push({
+        text,
+        x: 60 + Math.random() * (W - 120),
+        y: 60 + Math.random() * (H - 120),
+        vx: (Math.random() - 0.5) * 0.15,
+        vy: -0.05 - Math.random() * 0.10,
+        born: t,
+        life: 9000 + Math.random() * 6000,
+        size: 18 + Math.random() * 38,
+        hue: pal[0], sat: pal[1], light: pal[2],
+        rot: (Math.random() - 0.5) * 0.08,
+      });
+      if (this.fragments.length > 28) this.fragments.shift();
+    }
+    for (const f of this.fragments) {
+      const age = t - f.born;
+      const fadeIn = clamp(age / 1500, 0, 1);
+      const fadeOut = clamp((f.life - age) / 2500, 0, 1);
+      const alpha = 0.85 * Math.min(fadeIn, fadeOut);
+      f.x += f.vx;
+      f.y += f.vy;
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.rot);
+      ctx.font = `300 ${f.size}px ui-serif, Iowan Old Style, Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = hsl(f.hue, f.sat, f.light + 15, alpha);
+      ctx.fillText(f.text, 0, 0);
+      ctx.restore();
+    }
+  },
+};
+
+// ============================================================
+// SCENE 5: Roadmap to the Future of Science™
+// (Tasteful, affectionate ribbing of the strategic-framework genre.
+//  Earnest McKinsey-deck aesthetic, gently absurd content.)
+// ============================================================
+const ROADMAP_MILESTONES = [
+  { q: 'Q4 2026', label: 'Stakeholder alignment',          sub: 'pre-read circulated' },
+  { q: 'Q1 2027', label: 'Solve consciousness',            sub: 'stretch goal' },
+  { q: 'Q2 2027', label: 'Cure aging (v0.1)',              sub: 'KR: ≥1 mammal' },
+  { q: 'Q3 2027', label: 'Decommission entropy',           sub: 'requires legal sign-off' },
+  { q: 'Q4 2027', label: 'Synergize the molecules',        sub: 'cross-functional' },
+  { q: 'H1 2028', label: 'Paradigm shift',                 sub: 'on critical path' },
+  { q: 'H2 2028', label: 'Pre-mortem the heat death',      sub: 'workshop scheduled' },
+  { q: '2029',    label: 'Post-mortem the heat death',     sub: 'retro on the retro' },
+  { q: '2030',    label: 'Minimum viable utopia',          sub: 'soft-launch to early adopters' },
+  { q: '2031+',   label: 'Achieve science',                sub: 'EOY stretch' },
+];
+const ROADMAP_TAGLINES = [
+  'A Strategic Framework for the Next 10×',
+  'From First Principles to Final Frontier',
+  'Bridging the Bench-to-Bedside-to-Beyond Continuum',
+  'A Roadmap for the Roadmap',
+  'Operationalizing the Theory of Everything',
+];
+
+const Roadmap = {
+  name: 'Strategic Framework · the other room',
+  bg: '#0e1419',
+  init() {
+    this.tagline = ROADMAP_TAGLINES[Math.floor(Math.random() * ROADMAP_TAGLINES.length)];
+    this.deck = 'slide ' + (Math.floor(Math.random() * 47) + 1) + ' of 47';
+    this.startedAt = performance.now();
+    setBg(this.bg);
+  },
+  draw(t) {
+    fadeBg('rgba(14, 20, 25, 0.06)', 1);
+    const elapsed = (t - this.startedAt) / 1000;
+
+    // Soft cool gradient backdrop (different feel from the garden scenes)
+    const bg = ctx.createRadialGradient(W/2, H*0.35, 0, W/2, H*0.5, Math.max(W,H)*0.7);
+    bg.addColorStop(0, 'rgba(70, 90, 120, 0.04)');
+    bg.addColorStop(1, 'rgba(14, 20, 25, 0)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Header
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(220, 230, 245, 0.75)';
+    ctx.font = `300 ${Math.round(Math.min(W, H) * 0.028)}px ui-sans-serif, -apple-system, system-ui, sans-serif`;
+    ctx.fillText('THE FUTURE OF SCIENCE', W * 0.08, H * 0.14);
+    ctx.fillStyle = 'rgba(180, 200, 220, 0.5)';
+    ctx.font = `italic 300 ${Math.round(Math.min(W, H) * 0.018)}px ui-serif, Georgia, serif`;
+    ctx.fillText(this.tagline, W * 0.08, H * 0.18);
+
+    // Slide number
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(160, 180, 200, 0.35)';
+    ctx.font = `300 ${Math.round(Math.min(W, H) * 0.013)}px ui-sans-serif, sans-serif`;
+    ctx.fillText(this.deck, W * 0.92, H * 0.94);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(160, 180, 200, 0.35)';
+    ctx.fillText('Confidential & Pre-Decisional', W * 0.08, H * 0.94);
+
+    // Timeline axis
+    const axisY = H * 0.55;
+    const axisX0 = W * 0.10;
+    const axisX1 = W * 0.92;
+    const drawProgress = clamp(elapsed / 18, 0, 1); // line draws over 18s
+    const drawX1 = lerp(axisX0, axisX1, smooth(drawProgress));
+
+    ctx.strokeStyle = 'rgba(180, 200, 220, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(axisX0, axisY);
+    ctx.lineTo(drawX1, axisY);
+    ctx.stroke();
+
+    // Arrow head
+    if (drawProgress >= 1) {
+      ctx.fillStyle = 'rgba(180, 200, 220, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(axisX1, axisY);
+      ctx.lineTo(axisX1 - 14, axisY - 7);
+      ctx.lineTo(axisX1 - 14, axisY + 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Milestones — each appears in sequence
+    const n = ROADMAP_MILESTONES.length;
+    const stagger = 2.0; // s between milestone reveals
+    const startReveal = 4; // wait this long after init before milestones start
+    for (let i = 0; i < n; i++) {
+      const tIn = (elapsed - startReveal - i * stagger);
+      if (tIn <= 0) continue;
+      const fade = clamp(tIn / 1.5, 0, 1);
+      const m = ROADMAP_MILESTONES[i];
+      const x = lerp(axisX0 + 30, axisX1 - 30, i / (n - 1));
+      const above = i % 2 === 0;
+      const y = axisY + (above ? -1 : 1) * (40 + (i % 3) * 18);
+
+      // Dot on axis
+      ctx.fillStyle = `rgba(220, 230, 245, ${0.5 * fade})`;
+      ctx.beginPath();
+      ctx.arc(x, axisY, 4, 0, TAU);
+      ctx.fill();
+
+      // Connector
+      ctx.strokeStyle = `rgba(180, 200, 220, ${0.25 * fade})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, axisY);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      // Label block
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(140, 165, 190, ${0.55 * fade})`;
+      ctx.font = `300 ${Math.round(Math.min(W, H) * 0.012)}px ui-sans-serif, sans-serif`;
+      ctx.fillText(m.q, x, y + (above ? -28 : 18));
+
+      ctx.fillStyle = `rgba(225, 235, 248, ${0.85 * fade})`;
+      ctx.font = `400 ${Math.round(Math.min(W, H) * 0.018)}px ui-sans-serif, sans-serif`;
+      ctx.fillText(m.label, x, y + (above ? -10 : 36));
+
+      ctx.fillStyle = `rgba(160, 180, 200, ${0.45 * fade})`;
+      ctx.font = `italic 300 ${Math.round(Math.min(W, H) * 0.013)}px ui-serif, Georgia, serif`;
+      ctx.fillText(m.sub, x, y + (above ? 6 : 54));
+    }
+
+    // Footer KPI bar — appears late, very subtle
+    const kpiFade = clamp((elapsed - 8) / 4, 0, 1);
+    if (kpiFade > 0) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = `rgba(180, 200, 220, ${0.35 * kpiFade})`;
+      ctx.font = `300 ${Math.round(Math.min(W, H) * 0.013)}px ui-sans-serif, sans-serif`;
+      const kpis = ['North-Star Metric: human flourishing', 'KR1: civilizations uplifted (≥1)', 'KR2: paradigms shifted YoY', 'KR3: 10× the heat death'];
+      let yk = H * 0.78;
+      for (const k of kpis) {
+        ctx.fillText('— ' + k, W * 0.08, yk);
+        yk += Math.round(Math.min(W, H) * 0.022);
+      }
+    }
+
+    ctx.textAlign = 'left';
+  },
+};
+
+// ============================================================
+// Buzzword Drifters — gentle floating phrases that appear
+// occasionally over the warm scenes. Subtle ribbing of the
+// strategic-framework genre, drifting like petals.
+// ============================================================
+const DRIFTER_PHRASES = [
+  'synergizing the bench-to-bedside pipeline',
+  'Q3 deliverable: a paradigm shift',
+  'stakeholder alignment for the theory of everything',
+  '10× the heat death',
+  'moonshot pre-mortem',
+  'key result: civilizations uplifted',
+  'unblock the renaissance',
+  'decommission entropy',
+  'sprint planning for the singularity',
+  'minimum viable utopia',
+  'cross-functional roadmap to enlightenment',
+  'actionables: invent fire (again)',
+  'post-mortem of the future',
+  'OKR: solve aging by EOY',
+  'we are operationalizing wonder',
+  'on the critical path to first principles',
+  'leveraging the bench-to-bedside-to-being pipeline',
+  'the team is delighted to announce: existence',
+  'Phase 3 launch: arrive',
+  'ETA: now',
+  'stretch goal: notice the fig tree',
+  'final deliverable: each other',
+];
+const drifters = [];
+let lastDrifter = 0;
+function maybeSpawnDrifter(t) {
+  // Only during garden scenes (not during Roadmap — that one has its own thing)
+  if (currentScene === Roadmap) return;
+  if (t - lastDrifter < 35000 + Math.random() * 25000) return;
+  lastDrifter = t;
+  const phrase = DRIFTER_PHRASES[Math.floor(Math.random() * DRIFTER_PHRASES.length)];
+  drifters.push({
+    text: phrase,
+    x: -300,
+    y: H * (0.15 + Math.random() * 0.7),
+    vx: 0.25 + Math.random() * 0.15,
+    born: t,
+    life: 60000,
+    size: 13 + Math.random() * 4,
+  });
+}
+function drawDrifters(t) {
+  for (let i = drifters.length - 1; i >= 0; i--) {
+    const d = drifters[i];
+    const age = t - d.born;
+    if (age > d.life || d.x > W + 400) { drifters.splice(i, 1); continue; }
+    d.x += d.vx;
+    const fadeIn = clamp(age / 3000, 0, 1);
+    const fadeOut = clamp((d.life - age) / 5000, 0, 1);
+    const alpha = 0.22 * Math.min(fadeIn, fadeOut);
+    ctx.font = `italic 300 ${d.size}px ui-serif, Georgia, serif`;
+    ctx.fillStyle = `rgba(220, 200, 170, ${alpha})`;
+    ctx.textAlign = 'left';
+    ctx.fillText('· ' + d.text + ' ·', d.x, d.y);
+  }
+}
+
+// ============================================================
+// Scene rotator
+// ============================================================
+const SCENES = [
+  Phyllotaxis, FractalFlame, LivingVoronoi, NewtonFractal, JuliaDrift,
+  SunCathedral, StrangeAttractor, MandelbrotDeep, SierpinskiChaos, SpectrumBloom,
+  Apollonian, RecursiveBloom, Mandala, FlowField, Murmuration,
+  WordGarden, Bokeh, Roadmap, Lissajous,
+];
+
+const ROTATE_MS = 8 * 60 * 1000; // 8 minutes per scene
+const CROSSFADE_MS = 4000;
+let crossfadeStart = 0;
+let prevScene = null;
+
+// Crossfade: snapshot the canvas before init, then fade it out
+// on top of the new scene over CROSSFADE_MS.
+const _xfadeCanvas = document.createElement('canvas');
+const _xfadeCtx = _xfadeCanvas.getContext('2d');
+let _xfadeStart = 0;
+let _xfadeActive = false;
+
+function activateScene(idx) {
+  if (currentScene && W > 0 && H > 0) {
+    _xfadeCanvas.width = canvas.width;
+    _xfadeCanvas.height = canvas.height;
+    _xfadeCtx.drawImage(canvas, 0, 0);
+    _xfadeStart = performance.now();
+    _xfadeActive = true;
+  }
+  prevScene = currentScene;
+  crossfadeStart = performance.now();
+  sceneIndex = (idx + SCENES.length) % SCENES.length;
+  currentScene = SCENES[sceneIndex];
+  currentScene.init();
+  sceneStart = performance.now();
+  showSceneName(currentScene.name);
+}
+
+function drawCrossfade() {
+  if (!_xfadeActive) return;
+  const dt = performance.now() - _xfadeStart;
+  if (dt > CROSSFADE_MS) { _xfadeActive = false; return; }
+  const a = 1 - dt / CROSSFADE_MS;
+  ctx.save();
+  ctx.globalAlpha = a;
+  // Draw the snapshot at full canvas size (the snapshot is in device px,
+  // but our ctx has DPR transform, so use CSS-pixel dimensions)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(_xfadeCanvas, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.restore();
+}
+function nextScene() { activateScene(sceneIndex + 1); }
+function prevSceneFn() { activateScene(sceneIndex - 1); }
+window.nextScene = nextScene;
+window.prevScene = prevSceneFn;
+
+const sceneNameEl = document.getElementById('scene-name');
+const titleEl = document.getElementById('title');
+function showSceneName(name) {
+  sceneNameEl.textContent = name;
+  sceneNameEl.classList.remove('faded');
+  titleEl.classList.remove('faded');
+  clearTimeout(showSceneName._t);
+  showSceneName._t = setTimeout(() => {
+    sceneNameEl.classList.add('faded');
+    titleEl.classList.add('faded');
+  }, 6000);
+}
+
+// ============================================================
+// Audio reactivity (optional — opt-in via mic button)
+// Levels: bass / mid / treble / energy, all 0..1, smoothed.
+// All scenes read from `audio.bass` etc. as a soft multiplier;
+// when audio is off, these stay at 0 so visuals are unchanged.
+// ============================================================
+const audio = {
+  enabled: false,
+  ctx: null, analyser: null, data: null,
+  bass: 0, mid: 0, treble: 0, energy: 0,
+  bassPrev: 0, beatEnv: 0,
+  // tempo + features
+  beatTimes: [], lastBeatAt: 0, bpm: 0,
+  centroid: 0,        // spectral centroid 0..1 (brightness)
+  brightnessSm: 0,
+  energySm: 0, energySlow: 0,
+  dynamics: 0,        // recent variance of energy
+  energyHistory: [],
+  spectrum: null,     // 64-bin downsampled spectrum for visuals
+  mood: 'silent',
+  vibeLine: '',
+  vibeUpdatedAt: 0,
+  async enable() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = this.ctx.createMediaStreamSource(stream);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+      this.analyser.smoothingTimeConstant = 0.6;
+      src.connect(this.analyser);
+      this.data = new Uint8Array(this.analyser.frequencyBinCount);
+      this.spectrum = new Float32Array(64);
+      this.enabled = true;
+      audioBtn.classList.add('on');
+      audioBtn.textContent = '♪ listening';
+    } catch (e) {
+      console.warn('mic denied/unavailable:', e);
+      audioBtn.textContent = '♪ no mic';
+    }
+  },
+  update() {
+    if (!this.enabled) {
+      this.bass *= 0.95; this.mid *= 0.95; this.treble *= 0.95;
+      this.energy *= 0.95; this.beatEnv *= 0.92;
+      this.bpm *= 0.99;
+      return;
+    }
+    this.analyser.getByteFrequencyData(this.data);
+    const n = this.data.length;
+    const bassEnd = Math.floor(n * 0.06);
+    const midEnd = Math.floor(n * 0.25);
+    const trebEnd = Math.floor(n * 0.65);
+    let b = 0, m = 0, tr = 0, total = 0, weighted = 0;
+    for (let i = 0; i < bassEnd; i++) b += this.data[i];
+    for (let i = bassEnd; i < midEnd; i++) m += this.data[i];
+    for (let i = midEnd; i < trebEnd; i++) tr += this.data[i];
+    for (let i = 0; i < n; i++) {
+      total += this.data[i];
+      weighted += this.data[i] * i;
+    }
+    this.centroid = total > 0 ? (weighted / total) / n : 0;
+    this.brightnessSm = lerp(this.brightnessSm, this.centroid, 0.05);
+
+    b /= bassEnd * 255; m /= (midEnd - bassEnd) * 255; tr /= (trebEnd - midEnd) * 255;
+    this.bass = lerp(this.bass, b, 0.35);
+    this.mid = lerp(this.mid, m, 0.25);
+    this.treble = lerp(this.treble, tr, 0.20);
+    this.energy = (this.bass * 0.6 + this.mid * 0.3 + this.treble * 0.1);
+    this.energySm = lerp(this.energySm, this.energy, 0.1);
+    this.energySlow = lerp(this.energySlow, this.energy, 0.005);
+
+    // dynamics: rolling variance of energy
+    this.energyHistory.push(this.energy);
+    if (this.energyHistory.length > 200) this.energyHistory.shift();
+    if (this.energyHistory.length > 30) {
+      const mean = this.energyHistory.reduce((a, b) => a + b, 0) / this.energyHistory.length;
+      let v = 0;
+      for (const e of this.energyHistory) v += (e - mean) ** 2;
+      this.dynamics = Math.sqrt(v / this.energyHistory.length);
+    }
+
+    // beat detection on bass
+    const spike = Math.max(0, this.bass - this.bassPrev * 1.05);
+    const isBeat = spike > 0.08 && performance.now() - this.lastBeatAt > 250;
+    this.beatEnv = Math.max(this.beatEnv * 0.90, spike * 3.5);
+    this.bassPrev = lerp(this.bassPrev, this.bass, 0.2);
+
+    if (isBeat) {
+      const now = performance.now();
+      this.beatTimes.push(now);
+      if (this.beatTimes.length > 40) this.beatTimes.shift();
+      this.lastBeatAt = now;
+      // BPM = median of intervals between beats
+      if (this.beatTimes.length >= 4) {
+        const ints = [];
+        for (let i = 1; i < this.beatTimes.length; i++) ints.push(this.beatTimes[i] - this.beatTimes[i - 1]);
+        ints.sort((a, b) => a - b);
+        const med = ints[Math.floor(ints.length / 2)];
+        let bpmGuess = 60000 / med;
+        // fold into musically reasonable range 60..180
+        while (bpmGuess > 180) bpmGuess /= 2;
+        while (bpmGuess < 60) bpmGuess *= 2;
+        this.bpm = lerp(this.bpm || bpmGuess, bpmGuess, 0.25);
+      }
+    }
+
+    // spectrum downsample for visuals
+    const bins = this.spectrum.length;
+    const stride = Math.floor(n / bins);
+    for (let i = 0; i < bins; i++) {
+      let s = 0;
+      for (let j = 0; j < stride; j++) s += this.data[i * stride + j];
+      this.spectrum[i] = lerp(this.spectrum[i], s / (stride * 255), 0.3);
+    }
+
+    // mood inference — refresh every 6s
+    if (performance.now() - this.vibeUpdatedAt > 6000) {
+      this.vibeUpdatedAt = performance.now();
+      this.mood = this._inferMood();
+      this.vibeLine = this._poeticVibe();
+    }
+  },
+  _inferMood() {
+    const e = this.energySm, br = this.brightnessSm, dy = this.dynamics, bpm = this.bpm;
+    if (e < 0.05) return 'silent · the room exhales';
+    let parts = [];
+    if (br < 0.15) parts.push('deep');
+    else if (br < 0.30) parts.push('warm');
+    else if (br < 0.50) parts.push('luminous');
+    else parts.push('shimmering');
+    if (e > 0.45) parts.push('full');
+    else if (e > 0.25) parts.push('open');
+    else parts.push('soft');
+    if (dy > 0.12) parts.push('alive');
+    else if (dy < 0.04) parts.push('still');
+    if (bpm > 0) parts.push(Math.round(bpm) + ' bpm');
+    return parts.join(' · ');
+  },
+  _poeticVibe() {
+    const e = this.energySm, br = this.brightnessSm, bpm = this.bpm || 0;
+    const lines = [
+      e < 0.08 ? 'a quiet between songs' : null,
+      e > 0.4 && bpm > 110 ? 'the room remembers it has a body' : null,
+      br > 0.4 && e > 0.2 ? 'morning, in the upper register' : null,
+      br < 0.2 && e > 0.15 ? 'slow as warm honey' : null,
+      this.dynamics > 0.12 ? 'something is happening' : null,
+      bpm > 70 && bpm < 100 ? 'a heartbeat’s pace' : null,
+      e > 0.2 && e < 0.35 ? 'present, but not insisting' : null,
+    ].filter(Boolean);
+    if (!lines.length) return '';
+    return lines[Math.floor(Math.random() * lines.length)];
+  },
+};
+const audioBtn = document.getElementById('audio');
+audioBtn.addEventListener('click', () => audio.enable());
+
+// Allow scenes to read audio without importing — expose globally.
+window.audio = audio;
+
+// ============================================================
+// Main loop
+// ============================================================
+function drawVibeReadout(t) {
+  if (!audio.enabled) return;
+  if (!audio.vibeLine) return;
+  const elapsed = (t - audio.vibeUpdatedAt);
+  const fadeIn = clamp(elapsed / 1500, 0, 1);
+  const fadeOut = clamp((6000 - elapsed) / 1500, 0, 1);
+  const a = 0.35 * Math.min(fadeIn, fadeOut);
+  if (a <= 0.01) return;
+  ctx.save();
+  ctx.font = `italic 300 ${Math.round(Math.min(W, H) * 0.018)}px ui-serif, Iowan Old Style, Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = `rgba(245, 230, 200, ${a})`;
+  ctx.fillText(audio.vibeLine, W / 2, H * 0.92);
+  ctx.font = `300 ${Math.round(Math.min(W, H) * 0.012)}px ui-sans-serif, sans-serif`;
+  ctx.fillStyle = `rgba(220, 200, 170, ${a * 0.7})`;
+  ctx.fillText(audio.mood, W / 2, H * 0.95);
+  ctx.restore();
+}
+
+function loop(t) {
+  try { audio.update(); } catch (e) { console.warn('audio.update failed:', e); }
+  if (currentScene) {
+    try { currentScene.draw(t); }
+    catch (e) {
+      console.error('Scene draw failed (' + (currentScene.name || '?') + '):', e);
+      // Skip to next scene rather than freezing the projector
+      try { nextScene(); } catch (_) {}
+    }
+  }
+  try { drawCrossfade(); } catch (_) {}
+  try { drawDrifters(t); } catch (_) {}
+  try { maybeSpawnDrifter(t); } catch (_) {}
+  try { drawVibeReadout(t); } catch (_) {}
+  if (performance.now() - sceneStart > ROTATE_MS) {
+    try { nextScene(); } catch (_) {}
+  }
+  requestAnimationFrame(loop);
+}
+
+// Boot — preserve rotation position across meta-refresh reloads
+function bootSceneIndex() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('fractal-brunch-state') || '{}');
+    const lastIdx = typeof saved.idx === 'number' ? saved.idx : -1;
+    const lastAt = saved.at || 0;
+    const now = Date.now();
+    // If saved within last 30 min, advance to next scene
+    if (lastIdx >= 0 && now - lastAt < 30 * 60 * 1000) {
+      return (lastIdx + 1) % SCENES.length;
+    }
+  } catch (_) {}
+  return Math.floor(Math.random() * SCENES.length);
+}
+function persistScene() {
+  try {
+    localStorage.setItem('fractal-brunch-state', JSON.stringify({
+      idx: sceneIndex,
+      at: Date.now(),
+    }));
+  } catch (_) {}
+}
+const _origActivate = activateScene;
+activateScene = function(idx) {
+  _origActivate(idx);
+  persistScene();
+};
+
+resize();
+activateScene(bootSceneIndex());
+requestAnimationFrame(loop);
+
+// Hide cursor inactivity reveal
+let mouseTimer;
+document.addEventListener('mousemove', () => {
+  document.body.style.cursor = 'default';
+  document.body.classList.remove('idle');
+  clearTimeout(mouseTimer);
+  mouseTimer = setTimeout(() => {
+    document.body.style.cursor = 'none';
+    document.body.classList.add('idle');
+  }, 2000);
+});
+</script>
+</body>
+</html>
