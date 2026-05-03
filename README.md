@@ -57,3 +57,5 @@ MIT.
 
 *Built at Fractal Brunch · Homage to Abundance · 2026.*
 *Slow, spacious. Here in the garden. Big, open. Boredom, finally.*
+
+<!-- v0.1.0 → v0.1.1 -->
