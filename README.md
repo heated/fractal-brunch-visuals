@@ -2,7 +2,7 @@
 
 Generative visuals built live for **Fractal Brunch · Homage to Abundance**, projected at the venue while people were mingling. One HTML file. No build step. Vibe-coded over the course of the brunch.
 
-Open `index.html` in a browser, click **⛶ Fullscreen**, and let it run. Scenes auto-rotate every ~8 minutes. Hands-off.
+Open `index.html` (do not pip install anything, this is HTML) in a browser, click **⛶ Fullscreen**, and let it run. Scenes auto-rotate every ~8 minutes. Hands-off.
 
 ## Scenes
 
