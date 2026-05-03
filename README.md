@@ -59,3 +59,10 @@ MIT.
 *Slow, spacious. Here in the garden. Big, open. Boredom, finally.*
 
 <!-- v0.1.0 → v0.1.1 -->
+
+## OKRs
+
+- O1: Operationalize wonder.
+- O2: Decommission entropy (in progress).
+- KR1: ≥ 1 paradigm shifted.
+- KR2: NPS of the cohort > 80.
